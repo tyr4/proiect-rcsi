@@ -1,6 +1,7 @@
 import asyncio
 import json
 import sys
+import os
 
 from nacl.encoding import Base64Encoder
 from nacl.exceptions import CryptoError
@@ -35,11 +36,25 @@ async def receive(reader):
             except CryptoError:
                 print(f"ERROR: message from {message['from']} failed authentication")
 
+        elif message["type"] == "notice":
+            print(f"[received from server] {message["body"]}")
+
+    exit_chat()
+
 async def send_loop(writer):
+    if writer.is_closing():
+        print("[client] connection closed")
+        exit_chat()
+        # return
+
     loop = asyncio.get_running_loop()
 
     while True:
         line = await loop.run_in_executor(None, input)
+
+        if line.startswith("/"):
+            await handle_server_command(line, writer)
+            continue
 
         if ':' not in line:
             print("Message format: \"<online user>: <message>\"")
@@ -61,6 +76,24 @@ async def send_loop(writer):
         writer.write(payload.encode())
 
         await writer.drain()
+
+def exit_chat():
+    print("[client] exiting chat")
+    os._exit(0)
+
+async def handle_server_command(line, writer):
+    line = line.lstrip("/")
+
+    payload = json.dumps(
+        {
+            "type": "chat_command",
+            "from": name,
+            "cmd": line
+        }) + "\n"
+
+    writer.write(payload.encode())
+    await writer.drain()
+
 
 async def main():
     reader, writer = await asyncio.open_connection("127.0.0.1", 9000)

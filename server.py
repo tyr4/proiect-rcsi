@@ -31,7 +31,15 @@ async def handle(reader, writer):
         async for line in reader:
             message = json.loads(line)
 
+            # server commands
             if message["type"] == "hello":
+                requested = message["name"]
+
+                if requested in clients:
+                    print(f"[server] {requested} is already logged in, rejecting new connection")
+                    await disconnect_user(requested, writer, "name already taken")
+                    continue
+
                 name = message["name"]
                 clients[name] = (writer, message["pk"])
 
@@ -45,12 +53,49 @@ async def handle(reader, writer):
                     w = clients[message["to"]][0]
                     w.write(line)
                     await w.drain()
+
+            # chat commands
+            elif message["type"] == "chat_command":
+                await handle_chat_command(message["from"], message["cmd"], writer)
     finally:
-        if name:
-            clients.pop(name, None)
+        if name and clients.get(name, (None,))[0] is writer:
+            clients.pop(name)
             await broadcast_users()
 
         writer.close()
+
+async def handle_chat_command(sender, command, writer):
+    print(f"[server] {sender} used a chat command: {command}")
+
+    if command == "list":
+        users = gather_users()
+        writer.write(users.encode())
+
+        await writer.drain()
+
+async def disconnect_user(name, writer, reason = "disconnected by server"):
+    if name not in clients:
+        print(f"[server] trying to disconnect {name} but they aren't logged in")
+        return
+
+    try:
+        notice = json.dumps(
+            {
+                "type": "notice",
+                "body": reason
+            }
+        ) + "\n"
+
+        writer.write(notice.encode())
+        await writer.drain()
+
+    except Exception as e:
+        print(f"[server] error disconnecting user {name}: {e}")
+
+    writer.close()
+    await writer.wait_closed()
+
+    print(f"[server] user {name} disconnected")
 
 async def main():
     server = await asyncio.start_server(handle, host="0.0.0.0", port=9000)
