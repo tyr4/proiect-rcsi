@@ -138,7 +138,7 @@ async def main():
             isEvil = True
 
     server = await asyncio.start_server(handle, host="0.0.0.0", port=9000)
-    print("[server] Server up! Listening on port 9000")
+    print(f"[server] {"Evil s" if isEvil else "S"}erver up! Listening on port 9000")
 
     async with server:
         await server.serve_forever()
