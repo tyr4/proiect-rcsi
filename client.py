@@ -67,6 +67,9 @@ online = set()
 groups = load_groups()
 trusted = load_trusted()
 
+SERVER_HOST = os.environ.get("SERVER_HOST", "127.0.0.1")
+SERVER_PORT = int(os.environ.get("SERVER_PORT", "9000"))
+
 def box_for(peer):
     return Box(sk, PublicKey(peers[peer].encode(), encoder=Base64Encoder))
 
@@ -337,7 +340,7 @@ async def group_command(args, writer):
         print(f"[client] usage: {usage}")
 
 async def main():
-    reader, writer = await asyncio.open_connection("127.0.0.1", 9000)
+    reader, writer = await asyncio.open_connection(SERVER_HOST, SERVER_PORT)
     payload = json.dumps(
         {
             "type": "hello",

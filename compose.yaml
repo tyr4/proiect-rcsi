@@ -1,0 +1,25 @@
+services:
+  server:
+    build: .
+    image: chat-server
+    ports:
+      - "9000:9000"
+    restart: unless-stopped
+
+  client:
+    build: .
+    image: chat-server
+    entrypoint: ["python", "/app/client.py"]
+    working_dir: /data
+    environment:
+      SERVER_HOST: server
+    volumes:
+      - client-data:/data
+    depends_on:
+      - server
+    stdin_open: true
+    tty: true
+    profiles: ["client"]
+
+volumes:
+  client-data:
