@@ -4,6 +4,7 @@ import hashlib
 import json
 import sys
 import os
+import time
 
 from nacl.encoding import Base64Encoder
 from nacl.exceptions import CryptoError
@@ -62,6 +63,7 @@ GROUPS_FILE = f"groups_{name}.json"
 sk = load_or_create_key(name)
 pk = sk.public_key.encode(Base64Encoder).decode()
 peers = {}
+online = set()
 groups = load_groups()
 trusted = load_trusted()
 
@@ -96,6 +98,9 @@ async def send_to(writer, to, inner):
     writer.write(payload.encode())
     await writer.drain()
 
+    if to not in online:
+        print(f"[client] {to} is offline, message queued")
+
 async def send_group(writer, group, text, members = None, recipients = None):
     members = members if members is not None else groups[group]
     recipients = recipients if recipients is not None else members
@@ -127,7 +132,9 @@ def handle_inner(sender, inner):
     if name not in members:
         if group in groups:
             del groups[group]
+            save_groups()
             print(f"[client] you were removed from group #{group}")
+
         return
 
     if group not in groups:
@@ -142,12 +149,14 @@ async def receive(reader):
         message = json.loads(line)
 
         if message["type"] == "user_status":
+            online_users = message["users"]
+            offline_users = message.get("offline", {})
+
             peers.clear()
-            peers.update(
-                {
-                    n: k for n, k in message["users"].items() if n != name
-                }
-            )
+            peers.update({n: k for n, k in {**offline_users, **online_users}.items() if n != name})
+
+            online.clear()
+            online.update(n for n in online_users if n != name)
 
             for n, k in peers.items():
                 if n in trusted and trusted[n] != k:
@@ -155,16 +164,25 @@ async def receive(reader):
                     print(f"[client] trusted: {fingerprint(trusted[n])}")
                     print(f"[client] now: {fingerprint(k)}")
 
-            print(f"[client] online: {', '.join(peers) or 'none'}")
+            print(f"[client] online: {', '.join(sorted(online)) or 'none'}")
+            offline_names = sorted(set(peers) - online)
+            if offline_names:
+                print(f"[client] offline: {', '.join(offline_names)}")
 
         elif message["type"] == "msg":
             sender = message["from"]
 
+            if message.get("offline"):
+                when = time.strftime("%Y-%m-%d %H:%M", time.localtime(message.get("timestamp", 0)))
+                print(f"[client] (sent {when}, while you were offline)")
+
             try:
-                text = box_for(message["from"]).decrypt(message["body"].encode(), encoder=Base64Encoder).decode()
+                text = box_for(sender).decrypt(message["body"].encode(), encoder=Base64Encoder).decode()
                 handle_inner(sender, json.loads(text))
             except CryptoError:
-                print(f"[error] message from {message['from']} failed authentication")
+                print(f"[error] message from {sender} failed authentication")
+            except KeyError:
+                print(f"[error] no known key for {sender}, cannot decrypt")
 
         elif message["type"] == "notice":
             print(f"[received from server] {message["body"]}")
@@ -212,7 +230,7 @@ def exit_chat():
     os._exit(0)
 
 async def handle_chat_command(line, writer):
-    line = line.lstrip("/").lower()
+    line = line.lstrip("/")
     parts = line.split(" ")
 
     # first search for them locally, if not then send to the server
@@ -220,6 +238,10 @@ async def handle_chat_command(line, writer):
         print(f"[client] your fingerprint: {fingerprint(pk)}")
 
     elif line.startswith("verify"):
+        if len(parts) == 1:
+            print("[client] command must be called with at least one argument")
+            return
+
         target = line.split(" ")[1]
 
         if target in peers:
@@ -229,6 +251,10 @@ async def handle_chat_command(line, writer):
             print(f"[client] unknown client: {target}")
 
     elif line.startswith("trust"):
+        if len(parts) == 1:
+            print("[client] command must be called with at least one argument")
+            return
+
         target = line.split(" ")[1]
 
         if target in peers:
@@ -324,4 +350,5 @@ async def main():
     await writer.drain()
     await asyncio.gather(receive(reader), send_loop(writer))
 
-asyncio.run(main())
+if __name__ == "__main__":
+    asyncio.run(main())
